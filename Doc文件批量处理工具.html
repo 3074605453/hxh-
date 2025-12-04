@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doc文件批量重命名工具（支持多文件夹+内容替换）</title>
+    <!-- Tailwind CSS v3 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome -->
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <!-- JSZip 用于文件打包下载和Docx解析 -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+    <!-- 统一的 Tailwind 配置 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#2563eb',
+                        secondary: '#64748b',
+                        success: '#10b981',
+                        danger: '#ef4444',
+                        warning: '#f59e0b',
+                        info: '#3b82f6',
+                        light: '#f8fafc',
+                        dark: '#1e293b',
+                        content: '#8b5cf6' // 内容替换功能主题色
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                    boxShadow: {
+                        'card': '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)',
+                        'card-hover': '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
+                    }
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .transition-all-300 {
+                transition: all 300ms ease-in-out;
+            }
+            .drag-over {
+                @apply border-2 border-dashed border-primary bg-blue-50;
+            }
+            .file-item {
+                @apply flex items-center justify-between p-3 border border-gray-200 rounded-md mb-2 hover:bg-gray-50 transition-all-300;
+            }
+            .rule-item {
+                @apply flex items-center gap-2 p-3 border border-gray-200 rounded-md mb-3 hover:bg-gray-50 transition-all-300;
+            }
+            .content-rule-item {
+                @apply border-l-4 border-content;
+            }
+            .btn {
+                @apply px-4 py-2 rounded-md font-medium transition-all-300 focus:outline-none focus:ring-2 focus:ring-offset-2;
+            }
+            .btn-primary {
+                @apply bg-primary text-white hover:bg-blue-700 focus:ring-blue-500;
+            }
+            .btn-secondary {
+                @apply bg-secondary text-white hover:bg-gray-600 focus:ring-gray-500;
+            }
+            .btn-success {
+                @apply bg-success text-white hover:bg-green-600 focus:ring-green-500;
+            }
+            .btn-danger {
+                @apply bg-danger text-white hover:bg-red-600 focus:ring-red-500;
+            }
+            .btn-content {
+                @apply bg-content text-white hover:bg-purple-700 focus:ring-purple-500;
+            }
+            .btn-loading {
+                @apply opacity-70 cursor-not-allowed;
+            }
+            .input-field {
+                @apply w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent;
+            }
+            .select-field {
+                @apply w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent;
+            }
+            .badge {
+                @apply px-2 py-1 text-xs font-medium rounded-full;
+            }
+            .badge-info {
+                @apply bg-blue-100 text-blue-800;
+            }
+            .badge-success {
+                @apply bg-green-100 text-green-800;
+            }
+            .badge-warning {
+                @apply bg-yellow-100 text-yellow-800;
+            }
+            .badge-folder {
+                @apply bg-purple-100 text-purple-800;
+            }
+            .badge-content {
+                @apply bg-purple-100 text-purple-800;
+            }
+            .folder-tag {
+                @apply inline-flex items-center px-2 py-0.5 text-xs bg-purple-100 text-purple-800 rounded;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-6xl">
+        <!-- 头部 -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Doc文件批量处理工具（多文件夹+内容替换）</h1>
+            <p class="text-gray-600">支持多文件/多文件夹上传，批量重命名+内容替换，保留原文件夹结构下载</p>
+            <div class="mt-2 inline-flex items-center px-3 py-1 bg-yellow-50 text-yellow-700 rounded-full text-sm">
+                <i class="fa fa-info-circle mr-1"></i>
+                <span>内容替换仅支持 .docx 格式，.doc 格式暂不支持；可多次选择文件夹，自动保留层级</span>
+            </div>
+        </header>
+
+        <!-- 主内容区 -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- 左侧：文件列表区 -->
+            <div class="lg:col-span-1">
+                <div class="bg-white rounded-lg shadow-card p-4 h-full">
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-2">
+                        <h2 class="text-xl font-semibold text-gray-800">文件列表</h2>
+                        <div class="flex gap-2 flex-wrap">
+                            <label class="btn btn-primary flex items-center gap-1 cursor-pointer">
+                                <i class="fa fa-file"></i> 选择文件
+                                <input type="file" id="fileInput" multiple accept=".doc,.docx" class="hidden">
+                            </label>
+                            <label class="btn bg-purple-600 text-white hover:bg-purple-700 focus:ring-purple-500 flex items-center gap-1 cursor-pointer">
+                                <i class="fa fa-folder-open"></i> 选择文件夹
+                                <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden">
+                            </label>
+                            <button class="btn btn-secondary flex items-center gap-1" onclick="handleClearFiles()">
+                                <i class="fa fa-trash"></i> 清空全部
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 上传提示 -->
+                    <div class="mb-4 p-3 bg-blue-50 border border-blue-100 rounded-md text-sm text-blue-700">
+                        <i class="fa fa-lightbulb-o mr-1"></i>
+                        支持多次选择文件/文件夹，自动保留原始文件夹结构；已选择 <span id="totalFileCount" class="font-bold">0</span> 个文件，<span id="totalFolderCount" class="font-bold">0</span> 个文件夹
+                    </div>
+
+                    <!-- 文件夹信息（已选文件夹列表） -->
+                    <div id="selectedFoldersContainer" class="mb-4 hidden">
+                        <h4 class="text-sm font-medium text-gray-700 mb-2">已选择文件夹：</h4>
+                        <div id="selectedFoldersList" class="flex flex-wrap gap-2">
+                            <!-- 文件夹标签动态添加 -->
+                        </div>
+                    </div>
+
+                    <!-- 内容替换提示（如果有内容替换规则） -->
+                    <div id="contentReplacementHint" class="mb-4 hidden">
+                        <div class="p-3 bg-purple-50 border border-purple-100 rounded-md flex items-center gap-2">
+                            <i class="fa fa-file-text-o text-content"></i>
+                            <p class="text-sm text-purple-800">
+                                <span class="font-medium">已启用内容替换规则：</span>
+                                仅对 .docx 文件生效，.doc 文件将跳过内容替换
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- 文件列表 -->
+                    <div id="fileList" class="max-h-[400px] overflow-y-auto border border-gray-200 rounded-md p-2">
+                        <!-- 文件项将通过JS动态添加 -->
+                        <div class="text-center text-gray-500 py-8">
+                            <i class="fa fa-file-text-o text-3xl mb-2"></i>
+                            <p>暂无文件，请上传文件或文件夹</p>
+                        </div>
+                    </div>
+
+                    <!-- 文件统计 -->
+                    <div class="mt-4 text-sm text-gray-600">
+                        <p>支持内容替换的 .docx 文件：<span id="docxCount" class="font-semibold text-content">0</span> 个</p>
+                        <p>不支持内容替换的 .doc 文件：<span id="docCount" class="font-semibold text-gray-500">0</span> 个</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 中间：规则设置区 -->
+            <div class="lg:col-span-1">
+                <div class="bg-white rounded-lg shadow-card p-4 h-full">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl font-semibold text-gray-800">批量处理规则</h2>
+                        <div class="flex gap-2">
+                            <button class="btn btn-secondary flex items-center gap-1 text-sm" onclick="handleSaveRules()">
+                                <i class="fa fa-save"></i> 保存规则
+                            </button>
+                            <button class="btn btn-secondary flex items-center gap-1 text-sm" onclick="handleLoadRules()">
+                                <i class="fa fa-download"></i> 加载规则
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 规则分类标签 -->
+                    <div class="flex gap-2 mb-4 border-b border-gray-200 pb-2">
+                        <button class="px-3 py-1 text-sm font-medium text-primary border-b-2 border-primary">
+                            所有规则
+                        </button>
+                        <button class="px-3 py-1 text-sm font-medium text-gray-500 hover:text-primary transition-all-300">
+                            重命名规则
+                        </button>
+                        <button class="px-3 py-1 text-sm font-medium text-gray-500 hover:text-primary transition-all-300">
+                            内容替换规则
+                        </button>
+                    </div>
+
+                    <!-- 规则列表 -->
+                    <div id="ruleList" class="mb-4 max-h-[280px] overflow-y-auto border border-gray-200 rounded-md p-2">
+                        <!-- 规则项将通过JS动态添加 -->
+                        <div class="text-center text-gray-500 py-8">
+                            <i class="fa fa-list-ul text-3xl mb-2"></i>
+                            <p>暂无处理规则，请添加规则</p>
+                        </div>
+                    </div>
+
+                    <!-- 添加规则表单 -->
+                    <div class="border-t border-gray-200 pt-4">
+                        <h3 class="text-lg font-medium text-gray-700 mb-3">添加规则</h3>
+                        
+                        <div class="grid grid-cols-1 gap-3">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">规则类型</label>
+                                <select id="ruleType" class="select-field">
+                                    <option value="">请选择规则类型</option>
+                                    <optgroup label="文件命名规则">
+                                        <option value="prefix">添加前缀</option>
+                                        <option value="suffix">添加后缀</option>
+                                        <option value="replace">替换文件名文本</option>
+                                        <option value="insert">插入文件名文本</option>
+                                        <option value="number">添加序号</option>
+                                        <option value="date">添加日期</option>
+                                    </optgroup>
+                                    <optgroup label="文件内容规则（仅Docx）">
+                                        <option value="content_replace">替换文件内文本</option>
+                                    </optgroup>
+                                </select>
+                            </div>
+
+                            <!-- 动态规则参数表单 -->
+                            <div id="ruleParams" class="space-y-3 hidden">
+                                <!-- 前缀/后缀/插入文本（文件名规则） -->
+                                <div id="textParam" class="hidden">
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">文本内容</label>
+                                    <input type="text" id="textValue" class="input-field" placeholder="请输入要添加的文本">
+                                </div>
+
+                                <!-- 替换文本（文件名规则） -->
+                                <div id="replaceParam" class="hidden">
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">查找文本（文件名）</label>
+                                    <input type="text" id="findValue" class="input-field" placeholder="请输入要查找的文本">
+                                    
+                                    <label class="block text-sm font-medium text-gray-700 mb-1 mt-2">替换为（文件名）</label>
+                                    <input type="text" id="replaceValue" class="input-field" placeholder="请输入替换后的文本">
+                                </div>
+
+                                <!-- 插入位置（文件名规则） -->
+                                <div id="positionParam" class="hidden">
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">插入位置（文件名）</label>
+                                    <input type="number" id="positionValue" class="input-field" placeholder="请输入插入位置（从0开始）" min="0" value="0">
+                                </div>
+
+                                <!-- 序号参数（文件名规则） -->
+                                <div id="numberParam" class="hidden">
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-sm font-medium text-gray-700 mb-1">起始数字</label>
+                                            <input type="number" id="startValue" class="input-field" value="1" min="0">
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm font-medium text-gray-700 mb-1">数字格式</label>
+                                            <select id="numberFormat" class="select-field">
+                                                <option value="0">1, 2, 3...</option>
+                                                <option value="00">01, 02, 03...</option>
+                                                <option value="000">001, 002, 003...</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1 mt-2">分隔符</label>
+                                        <input type="text" id="numberSeparator" class="input-field" placeholder="序号与文件名之间的分隔符" value="_">
+                                    </div>
+                                </div>
+
+                                <!-- 日期参数（文件名规则） -->
+                                <div id="dateParam" class="hidden">
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">日期格式</label>
+                                    <select id="dateFormat" class="select-field">
+                                        <option value="YYYY-MM-DD">YYYY-MM-DD (2023-01-31)</option>
+                                        <option value="YYYYMMDD">YYYYMMDD (20230131)</option>
+                                        <option value="MM-DD-YYYY">MM-DD-YYYY (01-31-2023)</option>
+                                        <option value="DD-MM-YYYY">DD-MM-YYYY (31-01-2023)</option>
+                                        <option value="YYYY/MM/DD">YYYY/MM/DD (2023/01/31)</option>
+                                    </select>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1 mt-2">分隔符</label>
+                                        <input type="text" id="dateSeparator" class="input-field" placeholder="日期与文件名之间的分隔符" value="_">
+                                    </div>
+                                </div>
+
+                                <!-- 内容替换参数（文件内容规则） -->
+                                <div id="contentReplaceParam" class="hidden">
+                                    <div class="p-2 bg-purple-50 border border-purple-100 rounded-md mb-2 text-sm text-purple-700">
+                                        <i class="fa fa-info-circle mr-1"></i> 仅对 .docx 文件生效，替换文档中的文本内容
+                                    </div>
+                                    
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">查找文本（文件内）</label>
+                                    <input type="text" id="contentFindValue" class="input-field" placeholder="请输入要查找的文件内文本">
+                                    
+                                    <label class="block text-sm font-medium text-gray-700 mb-1 mt-2">替换为（文件内）</label>
+                                    <input type="text" id="contentReplaceValue" class="input-field" placeholder="请输入替换后的文本">
+                                    
+                                    <div class="grid grid-cols-2 gap-3 mt-2">
+                                        <div class="flex items-center gap-2">
+                                            <input type="checkbox" id="contentCaseSensitive" class="text-content focus:ring-content">
+                                            <label for="contentCaseSensitive" class="text-sm text-gray-700">区分大小写</label>
+                                        </div>
+                                        <div class="flex items-center gap-2">
+                                            <input type="checkbox" id="contentWholeWord" class="text-content focus:ring-content">
+                                            <label for="contentWholeWord" class="text-sm text-gray-700">全字匹配</label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="pt-2">
+                                <button class="btn btn-primary w-full flex items-center justify-center gap-1" onclick="handleAddRule()">
+                                    <i class="fa fa-plus-circle"></i> 添加规则
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：预览与操作区 -->
+            <div class="lg:col-span-1">
+                <div class="bg-white rounded-lg shadow-card p-4 h-full">
+                    <h2 class="text-xl font-semibold text-gray-800 mb-4">预览与操作</h2>
+
+                    <!-- 下载选项 -->
+                    <div class="mb-4 p-3 bg-gray-50 border border-gray-200 rounded-md">
+                        <h3 class="text-md font-medium text-gray-700 mb-2">下载设置</h3>
+                        <div class="flex items-center gap-2 mb-2">
+                            <input type="radio" id="downloadZip" name="downloadType" value="zip" class="text-primary focus:ring-primary" checked>
+                            <label for="downloadZip" class="text-gray-700">打包为ZIP（保留文件夹结构）</label>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="radio" id="downloadIndividual" name="downloadType" value="individual" class="text-primary focus:ring-primary">
+                            <label for="downloadIndividual" class="text-gray-700">单个文件下载（无文件夹结构）</label>
+                        </div>
+                    </div>
+
+                    <!-- 处理进度 -->
+                    <div id="processProgress" class="mb-4 hidden">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-sm text-gray-700">处理进度</span>
+                            <span class="text-sm font-medium text-gray-800" id="progressText">0/0</span>
+                        </div>
+                        <div class="w-full bg-gray-200 rounded-full h-2.5">
+                            <div id="progressBar" class="bg-primary h-2.5 rounded-full" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- 预览列表 -->
+                    <div id="previewList" class="mb-4 max-h-[300px] overflow-y-auto border border-gray-200 rounded-md p-2">
+                        <!-- 预览项将通过JS动态添加 -->
+                        <div class="text-center text-gray-500 py-8">
+                            <i class="fa fa-eye text-3xl mb-2"></i>
+                            <p>添加文件和规则后，这里将显示预览效果</p>
+                        </div>
+                    </div>
+
+                    <!-- 智能命名建议 -->
+                    <div class="border-t border-gray-200 pt-4 mb-4">
+                        <h3 class="text-lg font-medium text-gray-700 mb-3 flex items-center gap-1">
+                            <i class="fa fa-lightbulb-o text-yellow-500"></i> 智能命名建议
+                        </h3>
+                        <button class="btn btn-warning w-full mb-3 flex items-center justify-center gap-1" onclick="handleGenerateSuggestions()">
+                            <i class="fa fa-magic"></i> 生成命名建议
+                        </button>
+                        <div id="suggestionsList" class="hidden">
+                            <!-- 建议项将通过JS动态添加 -->
+                        </div>
+                    </div>
+
+                    <!-- 操作按钮 -->
+                    <div class="flex gap-3">
+                        <button id="applyBtn" class="btn btn-success flex-1 flex items-center justify-center gap-1" onclick="handleApplyRules()" disabled>
+                            <i class="fa fa-check-circle"></i> 应用并下载
+                        </button>
+                        <button class="btn btn-secondary flex-1 flex items-center justify-center gap-1" onclick="handleResetRules()">
+                            <i class="fa fa-refresh"></i> 重置规则
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部信息 -->
+        <footer class="mt-8 text-center text-gray-600 text-sm">
+            <p>© 2025 Doc文件批量处理工具 | 所有文件仅在本地处理，不会上传到服务器，安全可靠</p>
+            <p class="mt-1">支持多文件夹上传/下载，保留原始目录结构；内容替换仅支持 .docx 格式</p>
+        </footer>
+    </div>
+
+    <!-- 通知提示 -->
+    <div id="notification" class="fixed bottom-4 right-4 px-4 py-3 rounded-md shadow-lg transform translate-y-full opacity-0 transition-all duration-300 flex items-center gap-2 max-w-xs z-50">
+        <i id="notificationIcon" class="fa fa-info-circle"></i>
+        <span id="notificationText">通知内容</span>
+    </div>
+
+    <!-- 加载中提示 -->
+    <div id="loadingOverlay" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg flex flex-col items-center gap-3">
+            <div class="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
+            <p class="text-lg font-medium text-gray-800" id="loadingText">处理中...</p>
+        </div>
+    </div>
+
+    <!-- 主脚本 -->
+    <script>
+        // 全局状态管理
+        const state = {
+            files: [],          // 所有上传的文件（含完整路径信息）
+            rules: [],          // 所有处理规则
+            currentRuleId: 1,   // 规则ID计数器
+            selectedFolders: new Set(), // 已选择的文件夹名称集合（去重）
+            isProcessing: false // 是否正在处理文件
+        };
+
+        // DOM 元素缓存
+        const DOM = {
+            // 文件上传相关
+            fileInput: document.getElementById('fileInput'),
+            folderInput: document.getElementById('folderInput'),
+            fileList: document.getElementById('fileList'),
+            totalFileCount: document.getElementById('totalFileCount'),
+            totalFolderCount: document.getElementById('totalFolderCount'),
+            selectedFoldersContainer: document.getElementById('selectedFoldersContainer'),
+            selectedFoldersList: document.getElementById('selectedFoldersList'),
+            docxCount: document.getElementById('docxCount'),
+            docCount: document.getElementById('docCount'),
+            contentReplacementHint: document.getElementById('contentReplacementHint'),
+            
+            // 规则相关
+            ruleType: document.getElementById('ruleType'),
+            ruleParams: document.getElementById('ruleParams'),
+            textParam: document.getElementById('textParam'),
+            replaceParam: document.getElementById('replaceParam'),
+            positionParam: document.getElementById('positionParam'),
+            numberParam: document.getElementById('numberParam'),
+            dateParam: document.getElementById('dateParam'),
+            contentReplaceParam: document.getElementById('contentReplaceParam'),
+            ruleList: document.getElementById('ruleList'),
+            
+            // 预览与操作相关
+            previewList: document.getElementById('previewList'),
+            applyBtn: document.getElementById('applyBtn'),
+            suggestionsList: document.getElementById('suggestionsList'),
+            processProgress: document.getElementById('processProgress'),
+            progressBar: document.getElementById('progressBar'),
+            progressText: document.getElementById('progressText'),
+            downloadZip: document.getElementById('downloadZip'),
+            downloadIndividual: document.getElementById('downloadIndividual'),
+            
+            // 通知与加载
+            notification: document.getElementById('notification'),
+            notificationIcon: document.getElementById('notificationIcon'),
+            notificationText: document.getElementById('notificationText'),
+            loadingOverlay: document.getElementById('loadingOverlay'),
+            loadingText: document.getElementById('loadingText')
+        };
+
+        // 初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            // 绑定文件选择事件
+            DOM.fileInput.addEventListener('change', handleFileSelect);
+            DOM.folderInput.addEventListener('change', handleFolderSelect);
+            
+            // 绑定规则类型变更事件
+            DOM.ruleType.addEventListener('change', showRuleParams);
+            
+            // 加载本地保存的规则
+            loadSavedRules();
+            
+            // 初始化UI状态
+            updateUI();
+        });
+
+        // -------------------------- 文件上传相关 --------------------------
+        /**
+         * 处理文件选择（单个/多个文件）
+         */
+        function handleFileSelect(e) {
+            const selectedFiles = Array.from(e.target.files);
+            if (selectedFiles.length === 0) return;
+            
+            // 处理每个文件，添加默认路径信息（无文件夹）
+            const newFiles = selectedFiles.map(file => ({
+                id: generateUniqueId(),
+                name: file.name,
+                originalName: file.name,
+                fileObject: file,
+                relativePath: file.name, // 相对路径 = 文件名（无文件夹）
+                folderName: '未分类文件', // 默认文件夹名称
+                isDocx: file.name.endsWith('.docx') || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                isDoc: file.name.endsWith('.doc') || file.type === 'application/msword'
+            }));
+            
+            // 添加到全局文件列表
+            state.files.push(...newFiles);
+            
+            // 更新已选文件夹（添加默认文件夹）
+            state.selectedFolders.add('未分类文件');
+            
+            // 重置文件输入框（允许重复选择同一文件）
+            DOM.fileInput.value = '';
+            
+            // 更新UI
+            updateUI();
+            
+            showNotification('success', `成功添加 ${newFiles.length} 个文件`);
+        }
+
+        /**
+         * 处理文件夹选择（支持多个文件夹）
+         */
+        function handleFolderSelect(e) {
+            const selectedFiles = Array.from(e.target.files);
+            if (selectedFiles.length === 0) return;
+            
+            const newFiles = [];
+            
+            selectedFiles.forEach(file => {
+                // 解析webkitRelativePath，格式：文件夹名/子文件夹名/文件名
+                const relativePath = file.webkitRelativePath;
+                const pathParts = relativePath.split('/');
+                
+                // 提取顶级文件夹名称（支持多级文件夹，但顶级文件夹作为分类）
+                const folderName = pathParts[0];
+                const filePath = relativePath; // 保留完整相对路径
+                
+                newFiles.push({
+                    id: generateUniqueId(),
+                    name: file.name,
+                    originalName: file.name,
+                    fileObject: file,
+                    relativePath: filePath, // 完整相对路径（用于保留文件夹结构）
+                    folderName: folderName, // 顶级文件夹名称（用于分类显示）
+                    isDocx: file.name.endsWith('.docx') || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    isDoc: file.name.endsWith('.doc') || file.type === 'application/msword'
+                });
+                
+                // 添加到已选文件夹集合（去重）
+                state.selectedFolders.add(folderName);
+            });
+            
+            // 添加到全局文件列表
+            state.files.push(...newFiles);
+            
+            // 重置文件夹输入框（允许重复选择同一文件夹）
+            DOM.folderInput.value = '';
+            
+            // 更新UI
+            updateUI();
+            
+            showNotification('success', `成功添加 ${state.selectedFolders.size} 个文件夹，共 ${newFiles.length} 个文件`);
+        }
+
+        /**
+         * 清空所有文件和文件夹
+         */
+        function handleClearFiles() {
+            if (state.isProcessing) {
+                showNotification('warning', '正在处理文件，无法清空');
+                return;
+            }
+            
+            // 重置状态
+            state.files = [];
+            state.selectedFolders.clear();
+            
+            // 更新UI
+            updateUI();
+            
+            showNotification('info', '已清空所有文件和文件夹');
+        }
+
+        // -------------------------- 规则相关 --------------------------
+        /**
+         * 显示对应规则类型的参数表单
+         */
+        function showRuleParams() {
+            const selectedType = DOM.ruleType.value;
+            
+            // 隐藏所有参数表单
+            [DOM.textParam, DOM.replaceParam, DOM.positionParam, DOM.numberParam, DOM.dateParam, DOM.contentReplaceParam].forEach(el => {
+                el.classList.add('hidden');
+            });
+            
+            // 显示当前规则类型的参数表单
+            if (selectedType) {
+                DOM.ruleParams.classList.remove('hidden');
+                
+                switch (selectedType) {
+                    case 'prefix':
+                    case 'suffix':
+                        DOM.textParam.classList.remove('hidden');
+                        break;
+                    case 'replace':
+                        DOM.replaceParam.classList.remove('hidden');
+                        break;
+                    case 'insert':
+                        DOM.textParam.classList.remove('hidden');
+                        DOM.positionParam.classList.remove('hidden');
+                        break;
+                    case 'number':
+                        DOM.numberParam.classList.remove('hidden');
+                        break;
+                    case 'date':
+                        DOM.dateParam.classList.remove('hidden');
+                        break;
+                    case 'content_replace':
+                        DOM.contentReplaceParam.classList.remove('hidden');
+                        break;
+                }
+            } else {
+                DOM.ruleParams.classList.add('hidden');
+            }
+        }
+
+        /**
+         * 添加新规则
+         */
+        function handleAddRule() {
+            const selectedType = DOM.ruleType.value;
+            if (!selectedType) {
+                showNotification('warning', '请选择规则类型');
+                return;
+            }
+
+            // 收集规则参数
+            const rule = {
+                id: state.currentRuleId++,
+                type: selectedType,
+                enabled: true,
+                isContentRule: selectedType === 'content_replace'
+            };
+
+            try {
+                switch (selectedType) {
+                    case 'prefix':
+                    case 'suffix':
+                        const textValue = document.getElementById('textValue').value.trim();
+                        if (!textValue) throw new Error('请输入文本内容');
+                        rule.text = textValue;
+                        break;
+                        
+                    case 'replace':
+                        const findValue = document.getElementById('findValue').value.trim();
+                        const replaceValue = document.getElementById('replaceValue').value.trim();
+                        if (!findValue) throw new Error('请输入要查找的文本');
+                        rule.find = findValue;
+                        rule.replace = replaceValue;
+                        break;
+                        
+                    case 'insert':
+                        const insertText = document.getElementById('textValue').value.trim();
+                        const positionValue = parseInt(document.getElementById('positionValue').value);
+                        if (!insertText) throw new Error('请输入要插入的文本');
+                        if (isNaN(positionValue) || positionValue < 0) throw new Error('请输入有效的插入位置');
+                        rule.text = insertText;
+                        rule.position = positionValue;
+                        break;
+                        
+                    case 'number':
+                        const startValue = parseInt(document.getElementById('startValue').value);
+                        const numberFormat = document.getElementById('numberFormat').value;
+                        const numberSeparator = document.getElementById('numberSeparator').value.trim();
+                        if (isNaN(startValue)) throw new Error('请输入有效的起始数字');
+                        rule.start = startValue;
+                        rule.format = numberFormat;
+                        rule.separator = numberSeparator;
+                        break;
+                        
+                    case 'date':
+                        const dateFormat = document.getElementById('dateFormat').value;
+                        const dateSeparator = document.getElementById('dateSeparator').value.trim();
+                        rule.format = dateFormat;
+                        rule.separator = dateSeparator;
+                        break;
+                        
+                    case 'content_replace':
+                        const contentFind = document.getElementById('contentFindValue').value.trim();
+                        const contentReplace = document.getElementById('contentReplaceValue').value.trim();
+                        if (!contentFind) throw new Error('请输入要查找的文件内文本');
+                        rule.find = contentFind;
+                        rule.replace = contentReplace;
+                        rule.caseSensitive = document.getElementById('contentCaseSensitive').checked;
+                        rule.wholeWord = document.getElementById('contentWholeWord').checked;
+                        break;
+                }
+
+                // 添加规则到列表
+                state.rules.push(rule);
+                
+                // 重置表单
+                resetRuleForm();
+                
+                // 更新UI
+                updateUI();
+                
+                showNotification('success', rule.isContentRule ? '内容替换规则添加成功' : '重命名规则添加成功');
+                
+            } catch (error) {
+                showNotification('warning', error.message);
+            }
+        }
+
+        /**
+         * 切换规则启用/禁用状态
+         */
+        function toggleRule(ruleId) {
+            const rule = state.rules.find(r => r.id === ruleId);
+            if (rule) {
+                rule.enabled = !rule.enabled;
+                updateUI();
+                showNotification('info', `${rule.isContentRule ? '内容替换' : '重命名'}规则已${rule.enabled ? '启用' : '禁用'}`);
+            }
+        }
+
+        /**
+         * 删除规则
+         */
+        function deleteRule(ruleId) {
+            const ruleIndex = state.rules.findIndex(r => r.id === ruleId);
+            if (ruleIndex !== -1) {
+                const rule = state.rules[ruleIndex];
+                state.rules.splice(ruleIndex, 1);
+                updateUI();
+                showNotification('info', `${rule.isContentRule ? '内容替换' : '重命名'}规则已删除`);
+            }
+        }
+
+        /**
+         * 重置规则表单
+         */
+        function resetRuleForm() {
+            DOM.ruleType.value = '';
+            DOM.ruleParams.classList.add('hidden');
+            
+            // 清空所有输入框
+            document.getElementById('textValue').value = '';
+            document.getElementById('findValue').value = '';
+            document.getElementById('replaceValue').value = '';
+            document.getElementById('positionValue').value = '0';
+            document.getElementById('startValue').value = '1';
+            document.getElementById('numberFormat').value = '0';
+            document.getElementById('numberSeparator').value = '_';
+            document.getElementById('dateFormat').value = 'YYYY-MM-DD';
+            document.getElementById('dateSeparator').value = '_';
+            document.getElementById('contentFindValue').value = '';
+            document.getElementById('contentReplaceValue').value = '';
+            document.getElementById('contentCaseSensitive').checked = false;
+            document.getElementById('contentWholeWord').checked = false;
+        }
+
+        /**
+         * 保存规则到本地存储
+         */
+        function handleSaveRules() {
+            if (state.rules.length === 0) {
+                showNotification('warning', '暂无规则可保存');
+                return;
+            }
+            
+            const rulesData = JSON.stringify({
+                rules: state.rules,
+                savedAt: new Date().toISOString()
+            });
+            
+            localStorage.setItem('docxBatchRules', rulesData);
+            showNotification('success', `已保存 ${state.rules.length} 条规则到本地`);
+        }
+
+        /**
+         * 从本地存储加载规则
+         */
+        function handleLoadRules() {
+            const savedData = localStorage.getItem('docxBatchRules');
+            if (!savedData) {
+                showNotification('warning', '本地没有保存的规则');
+                return;
+            }
+            
+            try {
+                const { rules, savedAt } = JSON.parse(savedData);
+                if (Array.isArray(rules)) {
+                    state.rules = rules;
+                    // 更新规则ID计数器
+                    state.currentRuleId = rules.length > 0 ? Math.max(...rules.map(r => r.id)) + 1 : 1;
+                    updateUI();
+                    showNotification('success', `已加载 ${rules.length} 条规则（保存于 ${new Date(savedAt).toLocaleString()}）`);
+                } else {
+                    showNotification('error', '加载失败：规则格式无效');
+                }
+            } catch (error) {
+                showNotification('error', '加载失败：规则数据损坏');
+                console.error('加载规则失败:', error);
+            }
+        }
+
+        /**
+         * 自动加载本地保存的规则
+         */
+        function loadSavedRules() {
+            const savedData = localStorage.getItem('docxBatchRules');
+            if (savedData) {
+                try {
+                    const { rules } = JSON.parse(savedData);
+                    if (Array.isArray(rules) && rules.length > 0) {
+                        state.rules = rules;
+                        state.currentRuleId = Math.max(...rules.map(r => r.id)) + 1;
+                        showNotification('info', `已自动加载 ${rules.length} 条本地规则`);
+                    }
+                } catch (error) {
+                    console.error('自动加载规则失败:', error);
+                }
+            }
+        }
+
+        /**
+         * 重置所有规则
+         */
+        function handleResetRules() {
+            state.rules = [];
+            state.currentRuleId = 1;
+            updateUI();
+            showNotification('info', '已重置所有规则');
+        }
+
+        // -------------------------- 文件处理相关 --------------------------
+        /**
+         * 应用所有规则并下载文件
+         */
+        async function handleApplyRules() {
+            if (state.isProcessing) return;
+            if (state.files.length === 0) {
+                showNotification('warning', '请先上传文件');
+                return;
+            }
+            
+            const enabledRules = state.rules.filter(r => r.enabled);
+            if (enabledRules.length === 0) {
+                showNotification('warning', '请启用至少一条规则');
+                return;
+            }
+            
+            // 开始处理
+            state.isProcessing = true;
+            DOM.applyBtn.disabled = true;
+            DOM.loadingOverlay.classList.remove('hidden');
+            DOM.processProgress.classList.remove('hidden');
+            
+            try {
+                // 分离规则类型
+                const renameRules = enabledRules.filter(r => !r.isContentRule);
+                const contentRules = enabledRules.filter(r => r.isContentRule);
+                
+                // 处理每个文件
+                const processedFiles = [];
+                const totalFiles = state.files.length;
+                
+                for (let i = 0; i < totalFiles; i++) {
+                    const file = state.files[i];
+                    updateProgress(i + 1, totalFiles, `正在处理 ${file.name}`);
+                    
+                    // 1. 应用重命名规则
+                    let newFileName = file.name;
+                    if (renameRules.length > 0) {
+                        newFileName = applyAllRenameRules(file.name, renameRules, i);
+                    }
+                    
+                    // 2. 应用内容替换规则（仅docx文件）
+                    let processedFileObject = file.fileObject;
+                    if (contentRules.length > 0 && file.isDocx) {
+                        processedFileObject = await applyContentReplacementRules(file.fileObject, contentRules);
+                    }
+                    
+                    // 保存处理后的文件信息（保留原始相对路径）
+                    processedFiles.push({
+                        ...file,
+                        newName: newFileName,
+                        processedFileObject: processedFileObject,
+                        // 新的相对路径：替换原始文件名，保留文件夹结构
+                        newRelativePath: file.relativePath.replace(file.name, newFileName)
+                    });
+                    
+                    // 给UI线程更新时间
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                }
+                
+                // 3. 下载文件
+                if (DOM.downloadZip.checked) {
+                    // 打包为ZIP（保留文件夹结构）
+                    await downloadAsZip(processedFiles);
+                } else {
+                    // 单个文件下载（无文件夹结构）
+                    downloadIndividualFiles(processedFiles);
+                }
+                
+                showNotification('success', `成功处理 ${totalFiles} 个文件，已开始下载`);
+                
+            } catch (error) {
+                showNotification('error', `处理失败：${error.message}`);
+                console.error('文件处理失败:', error);
+            } finally {
+                // 结束处理
+                state.isProcessing = false;
+                DOM.applyBtn.disabled = false;
+                DOM.loadingOverlay.classList.add('hidden');
+                DOM.processProgress.classList.add('hidden');
+            }
+        }
+
+        /**
+         * 应用所有重命名规则（顺序执行，解决多规则只执行一个的问题）
+         */
+        function applyAllRenameRules(fileName, rules, index) {
+            let [baseName, extension] = splitFileName(fileName);
+            
+            // 顺序执行每个重命名规则
+            rules.forEach(rule => {
+                switch (rule.type) {
+                    case 'prefix':
+                        baseName = rule.text + baseName;
+                        break;
+                        
+                    case 'suffix':
+                        baseName = baseName + rule.text;
+                        break;
+                        
+                    case 'replace':
+                        baseName = baseName.replace(new RegExp(escapeRegExp(rule.find), 'g'), rule.replace);
+                        break;
+                        
+                    case 'insert':
+                        const position = Math.min(rule.position, baseName.length);
+                        baseName = baseName.slice(0, position) + rule.text + baseName.slice(position);
+                        break;
+                        
+                    case 'number':
+                        let number = rule.start + index;
+                        // 根据格式补零
+                        if (rule.format === '00') number = number.toString().padStart(2, '0');
+                        if (rule.format === '000') number = number.toString().padStart(3, '0');
+                        baseName = baseName + rule.separator + number;
+                        break;
+                        
+                    case 'date':
+                        const date = new Date();
+                        const formattedDate = rule.format
+                            .replace('YYYY', date.getFullYear())
+                            .replace('MM', (date.getMonth() + 1).toString().padStart(2, '0'))
+                            .replace('DD', date.getDate().toString().padStart(2, '0'));
+                        baseName = baseName + rule.separator + formattedDate;
+                        break;
+                }
+            });
+            
+            // 重组文件名
+            return baseName + extension;
+        }
+
+        /**
+         * 应用内容替换规则到docx文件
+         */
+        async function applyContentReplacementRules(docxFile, contentRules) {
+            try {
+                // 加载docx文件（ZIP格式）
+                const zip = await JSZip.loadAsync(docxFile);
+                
+                // 检查是否存在核心内容文件
+                if (!zip.files['word/document.xml']) {
+                    throw new Error('无法读取文档内容');
+                }
+                
+                // 读取XML内容
+                let xmlContent = await zip.file('word/document.xml').async('string');
+                
+                // 顺序应用每个内容替换规则
+                contentRules.forEach(rule => {
+                    let flags = 'g'; // 全局匹配
+                    if (!rule.caseSensitive) flags += 'i'; // 不区分大小写
+                    
+                    let pattern = escapeRegExp(rule.find);
+                    if (rule.wholeWord) pattern = `\\b${pattern}\\b`; // 全字匹配
+                    
+                    const regex = new RegExp(pattern, flags);
+                    xmlContent = xmlContent.replace(regex, escapeXml(rule.replace));
+                });
+                
+                // 写回修改后的内容
+                zip.file('word/document.xml', xmlContent);
+                
+                // 重新生成docx文件
+                return await zip.generateAsync({
+                    type: 'blob',
+                    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                });
+            } catch (error) {
+                throw new Error(`内容替换失败：${error.message}`);
+            }
+        }
+
+        /**
+         * 打包为ZIP下载（保留原始文件夹结构）
+         */
+        async function downloadAsZip(processedFiles) {
+            const zip = new JSZip();
+            
+            // 按相对路径添加文件，自动创建文件夹结构
+            processedFiles.forEach(file => {
+                zip.file(file.newRelativePath, file.processedFileObject);
+            });
+            
+            // 生成ZIP文件并下载
+            const zipBlob = await zip.generateAsync({ type: 'blob' });
+            const zipName = `处理后的文件_${new Date().getTime()}.zip`;
+            saveAs(zipBlob, zipName);
+        }
+
+        /**
+         * 单个文件下载（无文件夹结构）
+         */
+        function downloadIndividualFiles(processedFiles) {
+            processedFiles.forEach(file => {
+                const url = URL.createObjectURL(file.processedFileObject);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = file.newName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            });
+        }
+
+        // -------------------------- 生成命名建议 --------------------------
+        /**
+         * 生成智能命名建议
+         */
+        function handleGenerateSuggestions() {
+            if (state.files.length === 0) {
+                showNotification('warning', '请先上传文件');
+                return;
+            }
+            
+            // 生成4个常用命名建议
+            const suggestions = [
+                { name: "项目文档_v1.0", desc: "通用项目文档命名" },
+                { name: "会议记录_2025", desc: "会议记录专用命名" },
+                { name: "工作报告_季度", desc: "工作报告专用命名" },
+                { name: "资料整理_分类", desc: "资料整理专用命名" }
+            ];
+            
+            // 渲染建议列表
+            DOM.suggestionsList.innerHTML = '';
+            DOM.suggestionsList.classList.remove('hidden');
+            
+            suggestions.forEach(suggest => {
+                const item = document.createElement('div');
+                item.className = 'flex items-center justify-between p-2 border-b border-gray-100 last:border-0';
+                item.innerHTML = `
+                    <div>
+                        <p class="font-medium">${suggest.name}</p>
+                        <p class="text-xs text-gray-500">${suggest.desc}</p>
+                    </div>
+                    <button class="text-primary hover:text-blue-700" onclick="applyNamingSuggestion('${suggest.name}')">
+                        <i class="fa fa-check-circle"></i> 应用
+                    </button>
+                `;
+                DOM.suggestionsList.appendChild(item);
+            });
+            
+            showNotification('success', '已生成命名建议，点击应用即可使用');
+        }
+
+        /**
+         * 应用命名建议（添加前缀+序号规则）
+         */
+        function applyNamingSuggestion(prefix) {
+            // 清空现有规则
+            state.rules = [];
+            state.currentRuleId = 1;
+            
+            // 添加前缀规则
+            state.rules.push({
+                id: state.currentRuleId++,
+                type: 'prefix',
+                text: prefix + '_',
+                enabled: true,
+                isContentRule: false
+            });
+            
+            // 添加序号规则
+            state.rules.push({
+                id: state.currentRuleId++,
+                type: 'number',
+                start: 1,
+                format: '00',
+                separator: '',
+                enabled: true,
+                isContentRule: false
+            });
+            
+            // 更新UI
+            updateUI();
+            DOM.suggestionsList.classList.add('hidden');
+            
+            showNotification('success', `已应用命名建议：${prefix}_01、${prefix}_02...`);
+        }
+
+        // -------------------------- UI更新相关 --------------------------
+        /**
+         * 更新整个UI状态
+         */
+        function updateUI() {
+            updateFileList();
+            updateFolderList();
+            updateRuleList();
+            updatePreviewList();
+            updateCounters();
+            updateButtonStates();
+        }
+
+        /**
+         * 更新文件列表
+         */
+        function updateFileList() {
+            if (state.files.length === 0) {
+                DOM.fileList.innerHTML = `
+                    <div class="text-center text-gray-500 py-8">
+                        <i class="fa fa-file-text-o text-3xl mb-2"></i>
+                        <p>暂无文件，请上传文件或文件夹</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            // 按文件夹分组显示
+            const folders = {};
+            state.files.forEach(file => {
+                if (!folders[file.folderName]) {
+                    folders[file.folderName] = [];
+                }
+                folders[file.folderName].push(file);
+            });
+            
+            // 渲染文件列表
+            let html = '';
+            Object.entries(folders).forEach(([folderName, filesInFolder]) => {
+                html += `
+                    <div class="mb-4">
+                        <div class="flex items-center gap-2 mb-2">
+                            <i class="fa fa-folder text-purple-600"></i>
+                            <h4 class="font-medium text-gray-700">${folderName}（${filesInFolder.length} 个文件）</h4>
+                        </div>
+                        <div class="pl-4 space-y-1">
+                `;
+                
+                filesInFolder.forEach(file => {
+                    html += `
+                        <div class="flex items-center justify-between p-2 hover:bg-gray-50 rounded">
+                            <div class="flex items-center gap-2 flex-1 min-w-0">
+                                <i class="fa ${file.isDocx ? 'fa-file-word-o text-content' : 'fa-file-text-o text-gray-500'}"></i>
+                                <div class="min-w-0">
+                                    <p class="text-sm font-medium truncate" title="${file.name}">${file.name}</p>
+                                    <p class="text-xs text-gray-500 truncate" title="${file.relativePath}">${file.relativePath}</p>
+                                </div>
+                            </div>
+                            <button class="text-red-500 hover:text-red-700" onclick="removeFile('${file.id}')">
+                                <i class="fa fa-times"></i>
+                            </button>
+                        </div>
+                    `;
+                });
+                
+                html += `
+                        </div>
+                    </div>
+                `;
+            });
+            
+            DOM.fileList.innerHTML = html;
+        }
+
+        /**
+         * 更新已选文件夹列表
+         */
+        function updateFolderList() {
+            if (state.selectedFolders.size === 0) {
+                DOM.selectedFoldersContainer.classList.add('hidden');
+                return;
+            }
+            
+            DOM.selectedFoldersContainer.classList.remove('hidden');
+            DOM.selectedFoldersList.innerHTML = '';
+            
+            state.selectedFolders.forEach(folderName => {
+                const folderTag = document.createElement('div');
+                folderTag.className = 'folder-tag';
+                folderTag.innerHTML = `
+                    <i class="fa fa-folder mr-1"></i>
+                    <span>${folderName}</span>
+                `;
+                DOM.selectedFoldersList.appendChild(folderTag);
+            });
+        }
+
+        /**
+         * 更新规则列表
+         */
+        function updateRuleList() {
+            if (state.rules.length === 0) {
+                DOM.ruleList.innerHTML = `
+                    <div class="text-center text-gray-500 py-8">
+                        <i class="fa fa-list-ul text-3xl mb-2"></i>
+                        <p>暂无处理规则，请添加规则</p>
+                    </div>
+                `;
+                DOM.contentReplacementHint.classList.add('hidden');
+                return;
+            }
+            
+            // 检查是否有启用的内容替换规则
+            const hasEnabledContentRules = state.rules.some(r => r.isContentRule && r.enabled);
+            DOM.contentReplacementHint.classList.toggle('hidden', !hasEnabledContentRules);
+            
+            // 渲染规则列表
+            let html = '';
+            state.rules.forEach((rule, index) => {
+                let description = '';
+                let badge = '';
+                
+                if (rule.isContentRule) {
+                    badge = '<span class="badge badge-content ml-2">内容替换</span>';
+                    description = `替换文件内文本: "${rule.find}" → "${rule.replace}"`;
+                    if (rule.caseSensitive) description += '（区分大小写）';
+                    if (rule.wholeWord) description += '（全字匹配）';
+                } else {
+                    switch (rule.type) {
+                        case 'prefix': description = `添加前缀: "${rule.text}"`; break;
+                        case 'suffix': description = `添加后缀: "${rule.text}"`; break;
+                        case 'replace': description = `替换文件名: "${rule.find}" → "${rule.replace}"`; break;
+                        case 'insert': description = `在位置 ${rule.position} 插入: "${rule.text}"`; break;
+                        case 'number': 
+                            const formatExample = rule.format === '0' ? '1,2,3' : rule.format === '00' ? '01,02,03' : '001,002,003';
+                            description = `添加序号: ${rule.start}${rule.separator}[${formatExample}]`;
+                            break;
+                        case 'date': 
+                            const dateExample = rule.format === 'YYYY-MM-DD' ? '2023-01-31' : rule.format;
+                            description = `添加日期: [${dateExample}]${rule.separator}`;
+                            break;
+                    }
+                }
+                
+                html += `
+                    <div class="rule-item ${rule.isContentRule ? 'content-rule-item' : ''} ${!rule.enabled ? 'opacity-50' : ''}">
+                        <div class="flex items-center gap-2 flex-1 min-w-0">
+                            <button class="text-gray-500 hover:text-primary" onclick="toggleRule(${rule.id})">
+                                <i class="fa ${rule.enabled ? 'fa-check-circle text-green-500' : 'fa-circle-o'}"></i>
+                            </button>
+                            <span class="font-medium text-sm">规则 ${index + 1}:</span>
+                            <span class="text-sm truncate">${description}${badge}</span>
+                        </div>
+                        <button class="text-red-500 hover:text-red-700" onclick="deleteRule(${rule.id})">
+                            <i class="fa fa-trash"></i>
+                        </button>
+                    </div>
+                `;
+            });
+            
+            DOM.ruleList.innerHTML = html;
+        }
+
+        /**
+         * 更新预览列表
+         */
+        function updatePreviewList() {
+            if (state.files.length === 0 || state.rules.length === 0) {
+                DOM.previewList.innerHTML = `
+                    <div class="text-center text-gray-500 py-8">
+                        <i class="fa fa-eye text-3xl mb-2"></i>
+                        <p>添加文件和规则后，这里将显示预览效果</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            const enabledRules = state.rules.filter(r => r.enabled);
+            const renameRules = enabledRules.filter(r => !r.isContentRule);
+            const contentRules = enabledRules.filter(r => r.isContentRule);
+            
+            if (enabledRules.length === 0) {
+                DOM.previewList.innerHTML = `
+                    <div class="text-center text-gray-500 py-8">
+                        <i class="fa fa-exclamation-triangle text-yellow-500 text-xl mb-2"></i>
+                        <p>请启用至少一条规则</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            // 显示前5个文件的预览
+            const previewFiles = state.files.slice(0, 5);
+            let html = '';
+            
+            previewFiles.forEach((file, index) => {
+                const newName = renameRules.length > 0 ? applyAllRenameRules(file.name, renameRules, index) : file.name;
+                
+                html += `
+                    <div class="border-b border-gray-100 pb-3 mb-3 last:border-0 last:pb-0 last:mb-0">
+                        <div class="flex items-center gap-2 mb-1">
+                            <i class="fa ${file.isDocx ? 'fa-file-word-o text-content' : 'fa-file-text-o text-gray-500'}"></i>
+                            <p class="text-sm text-gray-500 truncate">原文件名：${file.name}</p>
+                        </div>
+                        <div class="flex items-center gap-2 ml-6">
+                            <i class="fa fa-long-arrow-right text-green-500"></i>
+                            <p class="text-sm font-medium text-green-700 truncate">新文件名：${newName}</p>
+                        </div>
+                `;
+                
+                // 内容替换预览
+                if (contentRules.length > 0) {
+                    html += `
+                        <div class="mt-1 ml-6 flex items-center gap-2 text-sm">
+                            <i class="fa fa-file-text-o text-content"></i>
+                            <span class="text-purple-700">
+                                ${file.isDocx ? `将应用 ${contentRules.length} 个内容替换规则` : '不支持内容替换（.doc格式）'}
+                            </span>
+                        </div>
+                    `;
+                }
+                
+                html += `</div>`;
+            });
+            
+            // 显示更多提示
+            if (state.files.length > 5) {
+                html += `
+                    <div class="text-center text-gray-500 py-2 text-sm">
+                        <p>... 还有 ${state.files.length - 5} 个文件，处理后将一起下载</p>
+                    </div>
+                `;
+            }
+            
+            DOM.previewList.innerHTML = html;
+        }
+
+        /**
+         * 更新各类计数器
+         */
+        function updateCounters() {
+            // 文件总数
+            DOM.totalFileCount.textContent = state.files.length;
+            
+            // 文件夹总数
+            DOM.totalFolderCount.textContent = state.selectedFolders.size;
+            
+            // docx和doc文件数
+            const docxCount = state.files.filter(f => f.isDocx).length;
+            const docCount = state.files.filter(f => f.isDoc).length;
+            DOM.docxCount.textContent = docxCount;
+            DOM.docCount.textContent = docCount;
+        }
+
+        /**
+         * 更新按钮状态
+         */
+        function updateButtonStates() {
+            const hasEnabledRules = state.rules.some(r => r.enabled);
+            DOM.applyBtn.disabled = state.files.length === 0 || !hasEnabledRules || state.isProcessing;
+        }
+
+        // -------------------------- 工具函数 --------------------------
+        /**
+         * 生成唯一ID
+         */
+        function generateUniqueId() {
+            return Date.now() + Math.random().toString(36).substr(2, 9);
+        }
+
+        /**
+         * 分离文件名和扩展名
+         */
+        function splitFileName(fileName) {
+            const lastDotIndex = fileName.lastIndexOf('.');
+            if (lastDotIndex === -1) {
+                return [fileName, '']; // 无扩展名
+            }
+            return [fileName.slice(0, lastDotIndex), fileName.slice(lastDotIndex)];
+        }
+
+        /**
+         * 转义正则特殊字符
+         */
+        function escapeRegExp(str) {
+            return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+
+        /**
+         * 转义XML特殊字符
+         */
+        function escapeXml(str) {
+            if (!str) return '';
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&apos;');
+        }
+
+        /**
+         * 更新进度条
+         */
+        function updateProgress(current, total, message) {
+            const percent = (current / total) * 100;
+            DOM.progressBar.style.width = `${percent}%`;
+            DOM.progressText.textContent = `${current}/${total}`;
+            if (message) {
+                DOM.loadingText.textContent = message;
+            }
+        }
+
+        /**
+         * 显示通知
+         */
+        function showNotification(type, message) {
+            // 设置图标和背景色
+            const iconMap = {
+                success: 'fa-check-circle',
+                warning: 'fa-exclamation-triangle',
+                error: 'fa-exclamation-circle',
+                info: 'fa-info-circle'
+            };
+            
+            const colorMap = {
+                success: 'bg-green-500',
+                warning: 'bg-yellow-500',
+                error: 'bg-red-500',
+                info: 'bg-blue-500'
+            };
+            
+            // 更新通知内容
+            DOM.notificationIcon.className = `fa ${iconMap[type] || 'fa-info-circle'}`;
+            DOM.notification.className = `fixed bottom-4 right-4 px-4 py-3 rounded-md shadow-lg transform transition-all duration-300 flex items-center gap-2 max-w-xs z-50 text-white ${colorMap[type] || 'bg-blue-500'}`;
+            DOM.notificationText.textContent = message;
+            
+            // 显示通知
+            DOM.notification.classList.remove('translate-y-full', 'opacity-0');
+            
+            // 3秒后隐藏
+            setTimeout(() => {
+                DOM.notification.classList.add('translate-y-full', 'opacity-0');
+            }, 3000);
+        }
+
+        /**
+         * 移除单个文件
+         */
+        function removeFile(fileId) {
+            const fileIndex = state.files.findIndex(f => f.id === fileId);
+            if (fileIndex === -1) return;
+            
+            const file = state.files[fileIndex];
+            state.files.splice(fileIndex, 1);
+            
+            // 检查该文件夹是否还有其他文件
+            const folderHasFiles = state.files.some(f => f.folderName === file.folderName);
+            if (!folderHasFiles) {
+                state.selectedFolders.delete(file.folderName);
+            }
+            
+            updateUI();
+            showNotification('info', `已移除文件：${file.name}`);
+        }
+    </script>
+</body>
+</html>
